@@ -1,20 +1,6 @@
 version: '3.8'
 
 services:
-#  hoppscotch-aio-init:
-#    container_name: hoppscotch-aio-init
-#    image: hoppscotch/hoppscotch:latest
-#    entrypoint: [ "sh", "-c", "pnpm config set registry https://registry.npmmirror.com/ && pnpm exec prisma migrate deploy" ] # 覆盖默认的ENTRYPOINT
-#    env_file:
-#      - ./.env
-#    depends_on:
-#      hoppscotch-db:
-#        condition: service_healthy
-#    ports:
-#      - "3000:3000"
-#      - "3100:3100"
-#      - "3170:3170"
-#      - "3080:80"
   hoppscotch-db:
     image: postgres:14
     container_name: hoppscotch-db
@@ -56,22 +42,41 @@ services:
       - "9159:9159"
     restart: unless-stopped
 
+  # 数据库迁移服务 - 只在首次运行时执行迁移
+  db-migrate:
+    image: hoppscotch/hoppscotch:latest
+    networks:
+      - hoppscotch-network
+    depends_on:
+      hoppscotch-db:
+        condition: service_healthy
+    env_file:
+      - ./.env
+    command: >
+      sh -c "
+        echo '等待数据库准备就绪...'
+        sleep 10
+        echo '正在执行数据库迁移...'
+        pnpm exec prisma migrate deploy
+        echo '数据库迁移完成'
+      "
+
   # 数据库配置初始化服务
   db-init:
     image: postgres:14
     networks:
       - hoppscotch-network
     depends_on:
-      hoppscotch-db:
-        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
     environment:
       PGPASSWORD: a123456
     volumes:
       - ./init-db.sql:/init-db.sql:ro
     command: >
       bash -c "
-        echo '等待数据库准备就绪...'
-        sleep 10
+        echo '等待数据库迁移完成...'
+        sleep 5
         echo '正在更新数据库配置...'
         psql -h hoppscotch-db -U postgres -d hoppscotch -f /init-db.sql
         echo '数据库配置更新完成'
@@ -91,16 +96,7 @@ services:
       PUID: 1000
       PGID: 1000
       TZ: Asia/Shanghai
-      POSTGRES_DB: hoppscotch
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: a123456
-      VITE_BACKEND_GQL_URL: http://localhost:3170/graphql
-      VITE_BACKEND_WS_URL: ws://localhost:3170/graphql
-      VITE_BACKEND_API_URL: http://localhost:3170/v1
-      VITE_BASE_URL: http://localhost:3000
       VITE_ALLOWED_AUTH_PROVIDERS: EMAIL
-      WHITELISTED_ORIGINS: "http://localhost:3100,http://localhost:3000,http://localhost:3170"
-      RUN_MIGRATIONS: "true"
     ports:
       - "3000:3000"
       - "3100:3100"
